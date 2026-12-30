@@ -1,0 +1,8 @@
+# keep shell scripts LF and batch files CRLF no matter where this folder travels
+*.sh        text eol=lf
+linux/rdmesh text eol=lf
+*.conf      text eol=lf
+*.ps1       text eol=crlf
+*.bat       text eol=crlf
+
+# never commit the mesh key
