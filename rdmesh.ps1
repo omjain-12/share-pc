@@ -222,7 +222,8 @@ function Test-LocalPort([int]$port) {
         $ar = $c.BeginConnect('127.0.0.1', $port, $null, $null)
         if ($ar.AsyncWaitHandle.WaitOne(300)) { $c.EndConnect($ar); return $true }
         return $false
-    } catch { return $false } finally { $c.Close() }
+    }
+    catch { return $false } finally { $c.Close() }
 }
 function ConvertTo-Arg($a) { if ($a -match '[\s"]') { '"' + ($a -replace '"', '\"') + '"' } else { $a } }
 
@@ -305,7 +306,8 @@ function Invoke-Disconnect($name) {
     if ($name) {
         $targets = @($ms | Where-Object { $_.Name -eq $name })
         if ($targets.Count -eq 0) { Fail "unknown machine '$name'" }
-    } else { $targets = @($ms) }
+    }
+    else { $targets = @($ms) }
     $viewerName = 'tvnviewer.exe'
     $v = Get-ViewerExe; if ($v) { $viewerName = [IO.Path]::GetFileName($v) }
     $killed = $false
@@ -333,7 +335,8 @@ function Invoke-Share($action) {
             }
             try { Start-Service -Name tvnserver } catch { Fail "could not start the TightVNC service on ${me}: $($_.Exception.Message)" 7 }
             if (-not $Remote) { Say 'screen sharing ON' }
-        } elseif (-not $Remote) { Say 'screen sharing is already ON' }
+        }
+        elseif (-not $Remote) { Say 'screen sharing is already ON' }
         if ($Remote) {
             # report the port TightVNC really listens on (set from VNC_PORT by setup)
             $port = $Cfg.VNC_PORT
@@ -341,7 +344,8 @@ function Invoke-Share($action) {
             if ($rp -and $rp.RfbPort) { $port = $rp.RfbPort }
             Write-Output "RDMESH_SHARE_OK port=$port"
         }
-    } else {
+    }
+    else {
         if ($svc.Status -ne 'Stopped') {
             try { Stop-Service -Name tvnserver -Force } catch { Fail "could not stop the TightVNC service: $($_.Exception.Message)" 7 }
         }
@@ -447,7 +451,8 @@ function Invoke-Exchange($m, $tmp) {
     if ($b -ge 0 -and $e -gt $b) {
         $content = @(); if ($e -gt $b + 1) { $content = $lines[($b + 1)..($e - 1)] }
         [IO.File]::WriteAllLines($listFile, [string[]]$content)
-    } else {
+    }
+    else {
         if ($r.Code -eq 255) { return [pscustomobject]@{ Ok = $false; Added = 0; Err = $r.Text } }
         # older rdmesh on the other side: let it merge, then read its list
         $r = Invoke-Remote $m "_merge $inc"
@@ -477,7 +482,8 @@ function Invoke-Sync($force) {
                 if ($r.Code -eq 0) { Write-Host "  ok  $($m.Name)"; $ok++ }
                 else { Write-Host ('  !!  {0}: {1}' -f $m.Name, (Get-SshReason $m.Name $r.Text)); $bad++ }
             }
-        } else {
+        }
+        else {
             # exchange lists with every machine we know - including ones we only learn about on
             # the way - so lists converge even when several machines sync at the same moment
             Write-Host 'rdmesh: exchanging machine lists ...'
@@ -492,13 +498,15 @@ function Invoke-Sync($force) {
                     if ($x.Ok) {
                         if ($x.Added -gt 0) { Write-Host "  ok  $($m.Name)  (+$($x.Added) new/updated from it)" } else { Write-Host "  ok  $($m.Name)" }
                         $ok++
-                    } else { Write-Host ('  !!  {0}: {1}' -f $m.Name, (Get-SshReason $m.Name $x.Err)); $bad++ }
+                    }
+                    else { Write-Host ('  !!  {0}: {1}' -f $m.Name, (Get-SshReason $m.Name $x.Err)); $bad++ }
                 }
             }
         }
         Write-Host "rdmesh: sync done - $ok updated, $bad not reachable (run 'rdmesh sync' again later for those)"
         $script:SyncBad = $bad
-    } finally {
+    }
+    finally {
         Pop-Location
         Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
     }
@@ -584,7 +592,8 @@ function Invoke-Setup([string[]]$SetupArgs) {
         try {
             $p = Start-Process -FilePath $psExe -ArgumentList $argStr -Verb RunAs -Wait -PassThru
             exit $p.ExitCode
-        } catch {
+        }
+        catch {
             Write-Host 'Administrator rights are required to run setup.' -ForegroundColor Red
             exit 1
         }
@@ -647,7 +656,8 @@ function Invoke-Setup([string[]]$SetupArgs) {
         if (Test-Path $conf) { Ok 'kept your existing mesh.conf' }
         elseif ((-not $fromInstalled) -and (Test-Path (Join-Path $Bundle 'mesh.conf'))) {
             Copy-Item (Join-Path $Bundle 'mesh.conf') $conf; Ok 'mesh.conf installed'
-        } else {
+        }
+        else {
             [IO.File]::WriteAllText($conf, ($DefaultMeshConf -replace "`r?`n", [Environment]::NewLine)); Ok 'mesh.conf installed'
         }
         Import-MeshConf
@@ -656,10 +666,13 @@ function Invoke-Setup([string[]]$SetupArgs) {
             if ((-not $fromInstalled) -and (Test-Path (Join-Path $Bundle 'machines.conf'))) {
                 $n = & $RdCli _merge (Join-Path $Bundle 'machines.conf')
                 Ok "machines.conf merged ($n new machine(s) from this folder)"
-            } else { Ok 'kept your existing machines.conf' }
-        } elseif ((-not $fromInstalled) -and (Test-Path (Join-Path $Bundle 'machines.conf'))) {
+            }
+            else { Ok 'kept your existing machines.conf' }
+        }
+        elseif ((-not $fromInstalled) -and (Test-Path (Join-Path $Bundle 'machines.conf'))) {
             Copy-Item (Join-Path $Bundle 'machines.conf') $mc; Ok 'machines.conf installed'
-        } else {
+        }
+        else {
             [IO.File]::WriteAllText($mc, ''); Ok 'machines.conf initialized'
         }
         $up = [Environment]::GetEnvironmentVariable('Path', 'User'); if (-not $up) { $up = '' }
@@ -715,7 +728,8 @@ function Invoke-Setup([string[]]$SetupArgs) {
         $reg = 'HKLM:\SOFTWARE\TightVNC\Server'
         if (-not (Test-Path $reg)) { New-Item -Path $reg -Force | Out-Null }
         $vals = [ordered]@{ AllowLoopback = 1; LoopbackOnly = 1; UseVncAuthentication = 0; AcceptRfbConnections = 1
-            RfbPort = $vncPort; AcceptHttpConnections = 0; AlwaysShared = 1 }
+            RfbPort = $vncPort; AcceptHttpConnections = 0; AlwaysShared = 1 
+        }
         foreach ($k in $vals.Keys) { New-ItemProperty -Path $reg -Name $k -Value $vals[$k] -PropertyType DWord -Force | Out-Null }
         if (-not (Get-Service -Name tvnserver -ErrorAction SilentlyContinue)) {
             Invoke-Quiet { & $tvnServer -install -silent }; Start-Sleep -Seconds 2
@@ -760,7 +774,8 @@ function Invoke-Setup([string[]]$SetupArgs) {
                 if ($types -contains 1) { return 'none' }
                 if ($types -contains 2) { return 'password' }
                 return ('types ' + ($types -join ','))
-            } catch { return 'closed' } finally { $c.Close() }
+            }
+            catch { return 'closed' } finally { $c.Close() }
         }
         $rfb = Test-Rfb $vncPort
         switch -Wildcard ($rfb) {
@@ -817,7 +832,8 @@ function Invoke-Setup([string[]]$SetupArgs) {
             if (Test-Path "$keySrc.pub") { $pub = (Get-Content -LiteralPath "$keySrc.pub" -Raw).Trim() }
             else { $pub = "$(Invoke-Quiet { & $keygen -y -f $KeyFile })".Trim() }
             [IO.File]::WriteAllText("$KeyFile.pub", $pub + "`n")
-        } else {
+        }
+        else {
             Set-PrivateAcl $KeyFile
             if (Test-Path "$KeyFile.pub") { $pub = (Get-Content -LiteralPath "$KeyFile.pub" -Raw).Trim() }
             else { $pub = "$(Invoke-Quiet { & $keygen -y -f $KeyFile })".Trim(); [IO.File]::WriteAllText("$KeyFile.pub", $pub + "`n") }
@@ -904,7 +920,7 @@ function Invoke-Setup([string[]]$SetupArgs) {
         function ConvertTo-HotkeyId($k) { ((("$k".ToUpper() -replace 'CONTROL', 'CTRL') -split '\+' | ForEach-Object { $_.Trim() } | Sort-Object) -join '+') }
         $ours = @($defs | ForEach-Object { ConvertTo-HotkeyId $_.Key })
         $places = @('Desktop', 'CommonDesktopDirectory', 'StartMenu', 'CommonStartMenu') |
-            ForEach-Object { [Environment]::GetFolderPath($_) } | Where-Object { $_ -and (Test-Path $_) }
+        ForEach-Object { [Environment]::GetFolderPath($_) } | Where-Object { $_ -and (Test-Path $_) }
         foreach ($f in @(Get-ChildItem -Path $places -Filter '*.lnk' -Recurse -ErrorAction SilentlyContinue)) {
             if ($f.DirectoryName -eq $scDir) { continue }
             $hk = ''; try { $hk = $wsh.CreateShortcut($f.FullName).Hotkey } catch { }
@@ -957,7 +973,8 @@ function Invoke-Setup([string[]]$SetupArgs) {
         }
         Write-Host '====================================================================='
         Exit-Setup 0
-    } catch {
+    }
+    catch {
         Write-Host ("rdmesh: ERROR: " + $_.Exception.Message) -ForegroundColor Red
         Exit-Setup 1
     }
@@ -990,6 +1007,15 @@ $a1 = if ($argv.Count -gt 1) { "$($argv[1])" } else { '' }
 if ($cmd -eq 'setup') {
     $rest = if ($argv.Count -gt 1) { [string[]]@($argv[1..($argv.Count - 1)] | ForEach-Object { "$_" }) } else { [string[]]@() }
     Invoke-Setup $rest
+
+    # >>> brand.ps1 hook - runs at the end of setup. Fail-soft on purpose:
+    # a branding failure must never abort an install or a re-run.
+    $rdBrand = Join-Path $PSScriptRoot 'brand.ps1'
+    if (-not (Test-Path -LiteralPath $rdBrand)) { $rdBrand = Join-Path (Join-Path $RdHome 'bin') 'brand.ps1' }
+    if (Test-Path -LiteralPath $rdBrand) {
+        try { & $rdBrand -Apply } catch { Write-Host 'brand.ps1: skipped (sharing still works, names stay stock)' }
+    }
+    # <<< brand.ps1 hook
     exit 0
 }
 if ($cmd -in @('help', '-h', '--help')) { Show-Usage; exit 0 }
@@ -1009,7 +1035,8 @@ switch ($cmd) {
     'sync' { Invoke-Sync ($a1 -eq '--force'); break }
     'ping' { Invoke-Ping; break }
     '_merge' { Add-MachinesFrom $a1; break }       # used by setup / old syncs
-    '_exchange' {                                   # used by sync on other machines
+    '_exchange' {
+        # used by sync on other machines
         [void](Add-MachinesFrom $a1)
         Write-Output 'RDMESH_LIST_BEGIN'; Get-Content -LiteralPath $MachinesFile; Write-Output 'RDMESH_LIST_END'
         break
