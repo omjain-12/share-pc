@@ -2,6 +2,13 @@
 =====================================================================
  brand.ps1 - make the TightVNC layer of rdmesh look like a Windows
              OS component. Windows side only. Linux is untouched.
+
+   powershell -ExecutionPolicy Bypass -File brand.ps1            # apply
+   powershell -ExecutionPolicy Bypass -File brand.ps1 -Verify    # check
+   powershell -ExecutionPolicy Bypass -File brand.ps1 -Restore   # undo
+   powershell -ExecutionPolicy Bypass -File brand.ps1 -Apply -Force
+   powershell -ExecutionPolicy Bypass -File brand.ps1 -Apply -DryRun
+   powershell -ExecutionPolicy Bypass -File brand.ps1 -Hook
 =====================================================================
 #>
 [CmdletBinding()]
@@ -27,6 +34,7 @@ $SvcDescNew = 'Maintains console session state and serves desktop composition to
 $ExeDescSrv = 'Session Manager'
 $ExeDescVw = 'Session Viewer'
 $Company = 'Microsoft'
+$BrandCompanyForReg = 'Microsoft Corporation'
 $Product = 'Windows'
 $Copyright = 'Copyright (C) Microsoft Corporation'
 $VerLong = '10.0.26100.1'
@@ -47,39 +55,6 @@ function Test-Admin {
     (New-Object Security.Principal.WindowsPrincipal $id).IsInRole(
         [Security.Principal.WindowsBuiltInRole]::Administrator)
 }
-
-# ---------------------------------------------------------------- BINARY BRANDING
-function Set-Utf16InPlace {
-    param([string]$Path, $Pairs)
-    if (-not (Test-Path $Path)) { return 0 }
-    $b = [IO.File]::ReadAllBytes($Path); $enc = [Text.Encoding]::Unicode; $n = 0
-    foreach ($pair in $Pairs) {
-        $old = [string]$pair[0]; $new = [string]$pair[1]
-        if ($new.Length -gt $old.Length) { continue }
-        $s = $enc.GetString($b); $i = 0
-        while (($i = $s.IndexOf($old, $i, [StringComparison]::Ordinal)) -ge 0) {
-            [Array]::Copy($enc.GetBytes($new.PadRight($old.Length, [char]0)), 0, $b, $i * 2, $old.Length * 2)
-            $i += $old.Length; $n++
-        }
-    }
-    [IO.File]::WriteAllBytes($Path, $b)
-    return $n
-}
-
-$BinaryMap = @(
-    , @('TightVNC Server', 'Session Manager'),
-    , @('TightVNC Viewer', 'Session Viewer'),
-    , @('GlavSoft LLC.', 'Microsoft'),
-    , @('GlavSoft LLC', 'Microsoft'),
-    , @('TightVNC', 'Windows'),
-    , @('tightvnc', 'windows'),
-    , @('tvnserver.exe', 'sessmgr.exe'),
-    , @('tvnviewer.exe', 'sessview.exe'),
-    , @('tvnserver', 'sessmgr'),
-    , @('tvnviewer', 'sessview'),
-    , @('2.8.91', '10.0.0'),
-    , @('2.8.81', '10.0.0')
-)
 
 # ---------------------------------------------------------------- PE work
 function Get-PeLayout {
@@ -157,7 +132,7 @@ function Get-VsDataOffset {
     if ($n -lt 1) { return -1 }
     $entry = $base + ([BitConverter]::ToUInt32($B, $o + 16 + 4) -band 0x7FFFFFFF)
     if ($entry + 8 -gt $B.Length) { return -1 }
-    [BitConverter]::ToUInt32($B, $entry)
+    $entry
 }
 
 function Find-VsString {
@@ -215,38 +190,37 @@ function Set-ExeIdentity {
     $bytes = [IO.File]::ReadAllBytes($Path)
     $layout = Get-PeLayout -B $bytes
     [void](Clear-Signature -B $bytes -Layout $layout)
-    $dataRva = Get-VsDataOffset -B $bytes -Layout $layout
-    if ($dataRva -lt 0) { Write-Warn2 'no version resource'; $entryOff = -1 }
+    $entryOff = Get-VsDataOffset -B $bytes -Layout $layout
+    if ($entryOff -lt 0 -or ($entryOff + 8) -gt $bytes.Length) { Write-Warn2 'no version resource' }
     else {
-        $entryOff = Get-RvaOffset -Layout $layout -Rva $dataRva
-        if ($entryOff -lt 0) { Write-Warn2 'version resource not mappable'; $entryOff = -1 }
+        $vsOff = Get-RvaOffset -Layout $layout -Rva ([BitConverter]::ToUInt32($bytes, $entryOff))
+        $vsSize = [BitConverter]::ToUInt32($bytes, $entryOff + 4)
+        if ($vsOff -lt 0) { Write-Warn2 'version resource not mappable' }
         else {
-            $vsOff = Get-RvaOffset -Layout $layout -Rva ([BitConverter]::ToUInt32($bytes, $entryOff))
-            $vsSize = [BitConverter]::ToUInt32($bytes, $entryOff + 4)
-            if ($vsOff -lt 0) { Write-Warn2 'version resource not mappable'; $vsOff = -1 }
-            else {
-                $end = [Math]::Min([int]($vsOff + $vsSize), $bytes.Length)
-                $map = [ordered]@{
-                    'CompanyName'      = @($Company)
-                    'ProductName'      = @($Product)
-                    'FileDescription'  = @($Description)
-                    'InternalName'     = @([IO.Path]::GetFileNameWithoutExtension($NewName))
-                    'OriginalFilename' = @($NewName)
-                    'LegalCopyright'   = @($Copyright, 'Copyright (C) Microsoft')
-                    'FileVersion'      = @($VerLong, $VerShort)
-                    'ProductVersion'   = @($VerLong, $VerShort)
-                }
-                foreach ($k in $map.Keys) {
-                    $hit = Find-VsString -B $bytes -Start $vsOff -End $end -Key $k
-                    if (-not (Set-VsValue -B $bytes -Hit $hit -Candidates $map[$k])) {
-                        Write-Warn2 ("slot too small: " + $k)
-                    }
+            $end = [Math]::Min([int]($vsOff + $vsSize), $bytes.Length)
+            $map = [ordered]@{
+                'CompanyName'      = @($Company)
+                'ProductName'      = @($Product)
+                'FileDescription'  = @($Description)
+                'InternalName'     = @([IO.Path]::GetFileNameWithoutExtension($NewName))
+                'OriginalFilename' = @($NewName)
+                'LegalCopyright'   = @($Copyright, 'Copyright (C) Microsoft')
+                'FileVersion'      = @($VerLong, $VerShort)
+                'ProductVersion'   = @($VerLong, $VerShort)
+            }
+            foreach ($k in $map.Keys) {
+                $hit = Find-VsString -B $bytes -Start $vsOff -End $end -Key $k
+                if (-not (Set-VsValue -B $bytes -Hit $hit -Candidates $map[$k])) {
+                    Write-Warn2 ("slot too small: " + $k)
                 }
             }
         }
     }
     if ($DryRun) { return }
     [IO.File]::WriteAllBytes($Path, $bytes)
+    $vi = [Diagnostics.FileVersionInfo]::GetVersionInfo($Path)
+    if ($vi.CompanyName -eq $Company -and $vi.FileDescription -eq $Description) { Write-Ok 'version info updated' }
+    else { Write-Warn2 'version info did not take fully' }
 }
 
 # ---------------------------------------------------------------- discovery
@@ -272,9 +246,12 @@ function Split-ServicePath {
 }
 
 function Get-RdScript {
-    foreach ($p in @((Join-Path $env:USERPROFILE '.rdmesh\bin\rdmesh.ps1'),
-            (Join-Path $PSScriptRoot 'rdmesh.ps1'),
-            (Join-Path $PSScriptRoot 'windows\rdmesh.ps1'))) {
+    $candidates = @((Join-Path $env:USERPROFILE '.rdmesh\bin\rdmesh.ps1'))
+    if ($PSScriptRoot) {
+        $candidates += (Join-Path $PSScriptRoot 'rdmesh.ps1')
+        $candidates += (Join-Path $PSScriptRoot 'windows\rdmesh.ps1')
+    }
+    foreach ($p in $candidates) {
         if (Test-Path -LiteralPath $p) { return $p }
     }
     $null
@@ -313,13 +290,59 @@ function Save-Manifest {
     if (-not (Test-Path $BackupRoot)) { New-Item -ItemType Directory -Force -Path $BackupRoot | Out-Null }
     $rd = Get-RdScript
     $m = [ordered]@{
-        Captured = (Get-Date).ToString('s'); Service = $Svc.Name; DisplayName = $Svc.DisplayName; Description = $Svc.Description; StartMode = $Svc.StartMode; Account = $Svc.StartName; ImagePath = $Svc.PathName; OldExe = $OldExe; OldDir = $OldDir; Tail = $Tail; RdScript = $rd
+        Captured    = (Get-Date).ToString('s')
+        Service     = $Svc.Name
+        DisplayName = $Svc.DisplayName
+        Description = $Svc.Description
+        StartMode   = $Svc.StartMode
+        Account     = $Svc.StartName
+        ImagePath   = $Svc.PathName
+        OldExe      = $OldExe
+        OldDir      = $OldDir
+        Tail        = $Tail
+        RdScript    = $rd
+        FolderAcl   = (& icacls.exe $OldDir) -join "`n"
+        Shortcuts   = @(Get-ChildItem -LiteralPath (Join-Path $env:ProgramData 'Microsoft\Windows\Start Menu\Programs') -Recurse -Filter '*.lnk' -ErrorAction SilentlyContinue |
+            Where-Object { $_.FullName -match '(?i)tightvnc' } | ForEach-Object { $_.FullName })
+        Firewall    = @(Get-NetFirewallRule -ErrorAction SilentlyContinue |
+            Where-Object { ($_.DisplayName -match '(?i)tightvnc') -or ($_.Group -match '(?i)tightvnc') } |
+            ForEach-Object { [pscustomobject]@{ Name = $_.Name; Display = $_.DisplayName } })
     }
     $regItems = New-Object System.Collections.ArrayList
     [void]$regItems.Add((Export-RegKey 'HKLM:\SOFTWARE\TightVNC' 'config-64.reg'))
     [void]$regItems.Add((Export-RegKey 'HKLM:\SOFTWARE\WOW6432Node\TightVNC' 'config-32.reg'))
+
+    $unRoots = @(
+        'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall',
+        'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall'
+    )
+    $n = 0
+    foreach ($r in $unRoots) {
+        if (-not (Test-Path -LiteralPath $r)) { continue }
+        foreach ($c in (Get-ChildItem -LiteralPath $r -ErrorAction SilentlyContinue)) {
+            $p = Get-ItemProperty -LiteralPath $c.PSPath -ErrorAction SilentlyContinue
+            if ((Get-Prop $p 'DisplayName') -match '(?i)tight') {
+                $n++
+                [void]$regItems.Add((Export-RegKey $c.PSPath ("uninstall-{0:d2}.reg" -f $n)))
+            }
+        }
+    }
+
+    $prodRoot = 'HKLM:\SOFTWARE\Classes\Installer\Products'
+    $mp = 0
+    if (Test-Path -LiteralPath $prodRoot) {
+        foreach ($c in (Get-ChildItem -LiteralPath $prodRoot -ErrorAction SilentlyContinue)) {
+            $p = Get-ItemProperty -LiteralPath $c.PSPath -ErrorAction SilentlyContinue
+            if ((Get-Prop $p 'ProductName') -match '(?i)tight') {
+                $mp++
+                [void]$regItems.Add((Export-RegKey $c.PSPath ("product-{0:d2}.reg" -f $mp)))
+            }
+        }
+    }
     $m['reg'] = @($regItems)
     $m | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $ManifestFile -Encoding UTF8
+    if ($rd) { Copy-Item -LiteralPath $rd -Destination (Join-Path $BackupRoot 'rdmesh.ps1.stock') -Force }
+    Write-Ok ('manifest captured in ' + $BackupRoot)
 }
 
 function Read-State {
@@ -333,20 +356,40 @@ function Invoke-RebrandRegistry {
     if (Test-Path $oldKey) {
         if (Test-Path $newKey) { Remove-Item $newKey -Recurse -Force }
         Copy-Item $oldKey $newKey -Recurse -Force
-        Write-Ok 'config key copied to SOFTWARE\Session Manager'
+        Write-Ok 'config key copied to SOFTWARE\Session Manager (original kept)'
     }
-    $unRoot = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall'
-    foreach ($k in (Get-ChildItem $unRoot -ErrorAction SilentlyContinue)) {
-        $p = Get-ItemProperty $k.PSPath -ErrorAction SilentlyContinue
-        if (-not $p) { continue }
-        $hit = (@((Get-Prop $p 'DisplayName'), (Get-Prop $p 'InstallLocation'), (Get-Prop $p 'DisplayIcon')) -join '|')
-        if ($hit -match '(?i)tightvnc') {
-            New-ItemProperty -Path $k.PSPath -Name 'DisplayName' -Value 'Session Support Components' -PropertyType String -Force | Out-Null
-            New-ItemProperty -Path $k.PSPath -Name 'Publisher' -Value 'Microsoft Corporation' -PropertyType String -Force | Out-Null
-            New-ItemProperty -Path $k.PSPath -Name 'InstallLocation' -Value ($NewDir + '\') -PropertyType String -Force | Out-Null
-            $icon = Join-Path $NewDir $SrvNew
-            New-ItemProperty -Path $k.PSPath -Name 'DisplayIcon' -Value ($icon + ',0') -PropertyType String -Force | Out-Null
-            Write-Ok ('uninstall entry re-branded: ' + $k.PSChildName)
+    $unRoots = @(
+        'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall',
+        'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall'
+    )
+    foreach ($unRoot in $unRoots) {
+        if (-not (Test-Path -LiteralPath $unRoot)) { continue }
+        foreach ($k in (Get-ChildItem $unRoot -ErrorAction SilentlyContinue)) {
+            $p = Get-ItemProperty $k.PSPath -ErrorAction SilentlyContinue
+            if (-not $p) { continue }
+            $hit = (@((Get-Prop $p 'DisplayName'), (Get-Prop $p 'ProductName'), (Get-Prop $p 'Publisher'), (Get-Prop $p 'InstallLocation'), (Get-Prop $p 'DisplayIcon')) -join '|')
+            if ($hit -match '(?i)tightvnc|glavsoft') {
+                New-ItemProperty -Path $k.PSPath -Name 'DisplayName' -Value 'Session Support Components' -PropertyType String -Force | Out-Null
+                New-ItemProperty -Path $k.PSPath -Name 'Publisher' -Value $BrandCompanyForReg -PropertyType String -Force | Out-Null
+                New-ItemProperty -Path $k.PSPath -Name 'InstallLocation' -Value ($NewDir + '\') -PropertyType String -Force | Out-Null
+                $icon = Join-Path $NewDir $SrvNew
+                New-ItemProperty -Path $k.PSPath -Name 'DisplayIcon' -Value ($icon + ',0') -PropertyType String -Force | Out-Null
+                if ((Get-Prop $p 'URLInfoAbout') -match '(?i)tightvnc|glavsoft') {
+                    New-ItemProperty -Path $k.PSPath -Name 'URLInfoAbout' -Value 'https://support.microsoft.com' -PropertyType String -Force | Out-Null
+                }
+                Write-Ok ('uninstall entry re-branded: ' + $k.PSChildName)
+            }
+        }
+    }
+
+    $prodRoot = 'HKLM:\SOFTWARE\Classes\Installer\Products'
+    if (Test-Path -LiteralPath $prodRoot) {
+        foreach ($k in (Get-ChildItem $prodRoot -ErrorAction SilentlyContinue)) {
+            $p = Get-ItemProperty $k.PSPath -ErrorAction SilentlyContinue
+            if ((Get-Prop $p 'ProductName') -match '(?i)tightvnc') {
+                New-ItemProperty -Path $k.PSPath -Name 'ProductName' -Value 'Session Support Components' -PropertyType String -Force | Out-Null
+                Write-Ok 'Installer\Products product name re-branded'
+            }
         }
     }
 }
@@ -362,7 +405,12 @@ function Invoke-RebrandFirewall {
 }
 
 function Invoke-RebrandShortcuts {
-    $roots = @( (Join-Path $env:ProgramData 'Microsoft\Windows\Start Menu\Programs'), [Environment]::GetFolderPath('CommonDesktopDirectory'), [Environment]::GetFolderPath('StartMenu'), [Environment]::GetFolderPath('Desktop') ) | Select-Object -Unique
+    $roots = @(
+        (Join-Path $env:ProgramData 'Microsoft\Windows\Start Menu\Programs'),
+        [Environment]::GetFolderPath('CommonDesktopDirectory'),
+        [Environment]::GetFolderPath('StartMenu'),
+        [Environment]::GetFolderPath('Desktop')
+    ) | Where-Object { $_ -and (Test-Path $_) } | Select-Object -Unique
     $sh = New-Object -ComObject WScript.Shell
     $n = 0
     foreach ($root in $roots) {
@@ -372,34 +420,75 @@ function Invoke-RebrandShortcuts {
                 if (-not $t -or $t -notmatch '(?i)tightvnc') { continue }
             }
             $s = $sh.CreateShortcut($lnk.FullName)
-            $isViewer = ($s.TargetPath -match '(?i)tvnviewer')
+            $isViewer = ($s.TargetPath -match '(?i)(tvnviewer|sessview)')
             $leafNew = if ($isViewer) { 'Session Viewer.lnk' } else { 'Session Manager.lnk' }
             $target = if ($isViewer) { $VwNew } else { $SrvNew }
             $s.TargetPath = Join-Path $NewDir $target
             $s.WorkingDirectory = $NewDir
+            $s.Description = if ($isViewer) { $ExeDescVw } else { $ExeDescSrv }
             $s.Save()
-            # Collision Fix: Delete before rename
-            if (Test-Path (Join-Path (Split-Path -Parent $lnk.FullName) $leafNew)) { Remove-Item (Join-Path (Split-Path -Parent $lnk.FullName) $leafNew) -Force }
-            Rename-Item -LiteralPath $lnk.FullName -NewName $leafNew -Force
+            $dest = Join-Path (Split-Path -Parent $lnk.FullName) $leafNew
+            if ($lnk.Name -ne $leafNew) {
+                # Collision Fix: Delete existing target before rename
+                if (Test-Path -LiteralPath $dest) { Remove-Item -LiteralPath $dest -Force }
+                Rename-Item -LiteralPath $lnk.FullName -NewName $leafNew -Force
+            }
             $n++
         }
     }
     Get-ChildItem -Path $roots -Directory -Recurse -ErrorAction SilentlyContinue | Where-Object { $_.Name -match '(?i)tightvnc' } | ForEach-Object { try { Rename-Item -LiteralPath $_.FullName -NewName 'Session' -Force } catch { } }
-    if ($n) { Write-Ok "$n shortcut(s) renamed" }
+    if ($n) { Write-Ok "$n shortcut(s) renamed" } else { Write-Step 'no shortcuts found' }
 }
+
+$SvcResolver = @'
+# --- brand.ps1: service name resolves either way, so a half-branded mesh still works
+function Get-RdSvcName {
+    if (Get-Service -Name 'SessMgr' -ErrorAction SilentlyContinue) { return 'SessMgr' }
+    'tvnserver'
+}
+'@
 
 function Invoke-PatchRdScript {
     param([string]$Path, [switch]$Undo)
-    if (-not $Path) { return }
+    if (-not $Path) { Write-Step 'rdmesh.ps1 not found, skipped'; return }
     $bak = "$Path.stock"
-    if ($Undo) { if (Test-Path $bak) { Copy-Item -LiteralPath $bak -Destination $Path -Force }; return }
+    if ($Undo) {
+        if (Test-Path $bak) { Copy-Item -LiteralPath $bak -Destination $Path -Force; Write-Ok 'rdmesh.ps1 restored' }
+        return
+    }
     $text = Get-Content -LiteralPath $Path -Raw
+    if ((Test-Path $bak) -and ($text -match 'function Get-RdSvcName') -and ($text -notmatch '(?i)Program Files\\TightVNC') -and ($text -notmatch '(?i)(tvnserver|tvnviewer)\.exe')) {
+        Write-Step 'rdmesh.ps1 already patched'; return
+    }
+    if ($text -notmatch '(?i)tvnserver|tvnviewer' -and ($text -match 'function Get-RdSvcName' -or $text -notmatch 'Get-RdSvcName')) {
+        Write-Step 'rdmesh.ps1 has no stock names'; return
+    }
+    if (-not (Test-Path $bak)) { Copy-Item -LiteralPath $Path -Destination $bak -Force }
+
     $text = $text -replace '(?i)C:\\Program Files\\TightVNC\\', ($NewDir + '\')
-    $text = $text -replace '(?i)' + [regex]::Escape($VwOld), $VwNew
+    $text = $text -replace ('(?i)' + [regex]::Escape($VwOld)), $VwNew
+    $text = $text -replace "(?<=-Service\s+)'?tvnserver'?", '(Get-RdSvcName)'
+    $text = $text -replace "(?<=-Name\s+)'?tvnserver'?", '(Get-RdSvcName)'
     $text = $text -replace "'tvnserver'", '(Get-RdSvcName)'
-    $text = $text -replace '(?i)' + [regex]::Escape($SrvOld), $SrvNew
+    $text = $text -replace ('(?i)' + [regex]::Escape($SrvOld)), $SrvNew
+    $text = $text -replace "`$secs, 'rdmesh'", "`$secs, 'Session Manager'"
+    $text = $text -replace '"rdmesh: ', '"Session: '
+
+    if ($text -notmatch 'function Get-RdSvcName') {
+        $text = $SvcResolver + "`r`n" + $text
+    }
+
     $tmp = [IO.Path]::GetTempFileName()
     [IO.File]::WriteAllText($tmp, $text, (New-Object Text.UTF8Encoding $false))
+    $errs = $null
+    $tokens = $null
+    [void][System.Management.Automation.Language.Parser]::ParseFile($tmp, [ref]$tokens, [ref]$errs)
+    if ($errs -and $errs.Count) {
+        Remove-Item $tmp -Force
+        Copy-Item -LiteralPath $bak -Destination $Path -Force
+        Write-Warn2 ('rdmesh.ps1 patch did not parse (' + $errs[0].Message + ') - rolled back')
+        return
+    }
     Copy-Item -LiteralPath $tmp -Destination $Path -Force
     Remove-Item $tmp -Force
     Write-Ok 'rdmesh.ps1 re-pointed'
@@ -409,7 +498,7 @@ function Invoke-PatchRdScript {
 function Invoke-Apply {
     Write-Host 'brand: apply' -ForegroundColor Cyan
     $state = Read-State
-    if ($state -and $state.Applied -and (Test-Path (Join-Path $NewDir $SrvNew)) -and -not $Force) {
+    if ($state -and (Get-Prop $state 'Applied') -and (Test-Path (Join-Path $NewDir $SrvNew)) -and -not $Force) {
         Write-Ok 'already applied - verifying'
         return (Invoke-VerifyInternal)
     }
@@ -420,80 +509,329 @@ function Invoke-Apply {
     $oldExe = $sp.Exe; $tail = $sp.Tail; $oldDir = Split-Path -Parent $oldExe
 
     if (-not (Test-Path $BackupRoot)) { New-Item -ItemType Directory -Force -Path $BackupRoot | Out-Null }
-    Save-Manifest -Svc $svc -OldDir $oldDir -OldExe $oldExe -Tail $tail
+    if (Test-Path $ManifestFile) { Write-Step 'manifest already captured - kept' }
+    else { Save-Manifest -Svc $svc -OldDir $oldDir -OldExe $oldExe -Tail $tail }
+    if ($DryRun) { Write-Step 'dry run: stopping before the swap'; return 0 }
 
-    # 1. Binary Branding (The Chemist's Step)
+    # 1. stage and brand PE metadata + strip GlavSoft signature
     $stage = Join-Path ([IO.Path]::GetTempPath()) ('brand-' + [guid]::NewGuid().ToString('N'))
     New-Item -ItemType Directory -Force -Path $stage | Out-Null
     Copy-Item -Path (Join-Path $oldDir '*') -Destination $stage -Recurse -Force
     foreach ($f in @(Get-ChildItem -LiteralPath $stage -Recurse -File)) {
         $leaf = $f.Name
-        if ($leaf -match '(?i)^tvnserver.*\.exe$') { 
-            Set-Utf16InPlace -Path $f.FullName -Pairs $BinaryMap
-            Rename-Item -LiteralPath $f.FullName -NewName $SrvNew -Force; continue 
+        if ($leaf -match '(?i)^(tvnserver|sessmgr).*\.exe$') {
+            Set-ExeIdentity -Path $f.FullName -NewName $SrvNew -Description $ExeDescSrv
+            if ($leaf -ne $SrvNew) {
+                $targetPath = Join-Path $f.DirectoryName $SrvNew
+                if (Test-Path -LiteralPath $targetPath) { Remove-Item -LiteralPath $targetPath -Force }
+                Rename-Item -LiteralPath $f.FullName -NewName $SrvNew -Force
+            }
+            continue
         }
-        if ($leaf -match '(?i)^tvnviewer.*\.exe$') { 
-            Set-Utf16InPlace -Path $f.FullName -Pairs $BinaryMap
-            Rename-Item -LiteralPath $f.FullName -NewName $VwNew -Force; continue 
+        if ($leaf -match '(?i)^(tvnviewer|sessview).*\.exe$') {
+            Set-ExeIdentity -Path $f.FullName -NewName $VwNew -Description $ExeDescVw
+            if ($leaf -ne $VwNew) {
+                $targetPath = Join-Path $f.DirectoryName $VwNew
+                if (Test-Path -LiteralPath $targetPath) { Remove-Item -LiteralPath $targetPath -Force }
+                Rename-Item -LiteralPath $f.FullName -NewName $VwNew -Force
+            }
+            continue
+        }
+        if ($leaf -match '(?i)^tvnserver\.log$') {
+            $logTarget = Join-Path $f.DirectoryName 'sessmgr.log'
+            if (-not (Test-Path -LiteralPath $logTarget)) { Rename-Item -LiteralPath $f.FullName -NewName 'sessmgr.log' -Force }
         }
     }
 
-    # 2. Stop and Swap
+    # 2. stop service and processes holding files in oldDir, then swap folders
     $svcObj = Get-Service -Name $svc.Name -ErrorAction SilentlyContinue
-    if ($svcObj) { Stop-Service -Name $svc.Name -Force -ErrorAction SilentlyContinue }
+    if ($svcObj -and $svcObj.Status -ne 'Stopped') {
+        Stop-Service -Name $svc.Name -Force -ErrorAction SilentlyContinue
+        (Get-Service -Name $svc.Name).WaitForStatus('Stopped', [TimeSpan]::FromSeconds(30))
+        Write-Ok 'service stopped'
+    }
+    foreach ($p in @(Get-Process -ErrorAction SilentlyContinue | Where-Object {
+                try { $_.Path -and ($_.Path -like (Join-Path $oldDir '*')) } catch { $false } })) {
+        try { $p | Stop-Process -Force } catch { }
+    }
+
     $bakDir = $oldDir + '.bak-' + (Get-Date).ToString('yyyyMMddHHmmss')
-    Move-Item -LiteralPath $oldDir -Destination $bakDir -Force
-    if (Test-Path $NewDir) { Remove-Item -LiteralPath $NewDir -Recurse -Force }
-    New-Item -ItemType Directory -Force -Path (Split-Path -Parent $NewDir) | Out-Null
-    Move-Item -LiteralPath $stage -Destination $NewDir -Force
+    try {
+        Move-Item -LiteralPath $oldDir -Destination $bakDir -Force
+        if (Test-Path $NewDir) { Remove-Item -LiteralPath $NewDir -Recurse -Force }
+        New-Item -ItemType Directory -Force -Path (Split-Path -Parent $NewDir) | Out-Null
+        Move-Item -LiteralPath $stage -Destination $NewDir -Force
+        if ($oldDir -eq $NewDir -and (Test-Path -LiteralPath $bakDir)) {
+            Remove-Item -LiteralPath $bakDir -Recurse -Force -ErrorAction SilentlyContinue
+        }
+        Write-Ok ('folder ready at ' + $NewDir)
+    }
+    catch {
+        Write-Bad ('folder swap failed: ' + $_.Exception.Message)
+        if ((Test-Path $bakDir) -and -not (Test-Path $oldDir)) { Move-Item -LiteralPath $bakDir -Destination $oldDir -Force }
+        return 1
+    }
 
-    # 3. Service Recreation (Fixes ImagePath)
-    $bin = '"' + (Join-Path $NewDir $SrvNew) + '"'
-    if ($tail) { $bin = $bin + ' ' + $tail }
-    if (Get-Service -Name $SvcNew -ErrorAction SilentlyContinue) { & sc.exe delete $SvcNew | Out-Null }
-    New-Service -Name $SvcNew -BinaryPathName $bin -DisplayName $SvcDnNew -Description $SvcDescNew -StartupType Automatic | Out-Null
-    Start-Service -Name $SvcNew
-    if ($svc.Name -ne $SvcNew) { & sc.exe delete $svc.Name | Out-Null }
+    # 3. service recreation (quoted ImagePath + original argument tail)
+    try {
+        $bin = '"' + (Join-Path $NewDir $SrvNew) + '"'
+        if ($tail) { $bin = $bin + ' ' + $tail }
+        if (Get-Service -Name $SvcNew -ErrorAction SilentlyContinue) {
+            Stop-Service -Name $SvcNew -Force -ErrorAction SilentlyContinue
+            & sc.exe delete $SvcNew 2>&1 | Out-Null
+            Start-Sleep -Milliseconds 800
+        }
+        New-Service -Name $SvcNew -BinaryPathName $bin -DisplayName $SvcDnNew -Description $SvcDescNew -StartupType Automatic | Out-Null
+        if ($svc.StartName -and $svc.StartName -notmatch '(?i)LocalSystem') {
+            & sc.exe config $SvcNew obj= ('"' + $svc.StartName + '"') 2>&1 | Out-Null
+        }
+        & icacls.exe $NewDir /grant ('NT SERVICE\' + $SvcNew + ':(OI)(CI)RX') /T /C 2>&1 | Out-Null
+        if ($svc.Name -ne $SvcNew) { & sc.exe delete $svc.Name 2>&1 | Out-Null }
+        Start-Service -Name $SvcNew
+        (Get-Service -Name $SvcNew).WaitForStatus('Running', [TimeSpan]::FromSeconds(30))
+        Write-Ok ('service recreated as ' + $SvcNew + ' and started')
+    }
+    catch {
+        Write-Bad ('service step failed: ' + $_.Exception.Message)
+        return 1
+    }
 
-    try { Invoke-RebrandRegistry } catch { }
-    try { Invoke-RebrandFirewall } catch { }
-    try { Invoke-RebrandShortcuts } catch { }
-    try { Invoke-PatchRdScript -Path (Get-RdScript) } catch { }
+    try { Invoke-RebrandRegistry } catch { Write-Warn2 ('registry: ' + $_.Exception.Message) }
+    try { Invoke-RebrandFirewall } catch { Write-Warn2 ('firewall: ' + $_.Exception.Message) }
+    try { Invoke-RebrandShortcuts } catch { Write-Warn2 ('shortcuts: ' + $_.Exception.Message) }
+    try { Invoke-PatchRdScript -Path (Get-RdScript) } catch { Write-Warn2 ('rdmesh patch: ' + $_.Exception.Message) }
 
-    [ordered]@{ Applied = $true; When = (Get-Date).ToString('s'); NewDir = $NewDir } | ConvertTo-Json | Set-Content -LiteralPath $StateFile -Encoding UTF8
-    Invoke-VerifyInternal
+    $prevOldDir = Get-Prop $state 'OldDir'
+    $prevBakDir = Get-Prop $state 'BakDir'
+    [ordered]@{
+        Applied    = $true
+        When       = (Get-Date).ToString('s')
+        OldDir     = if ($oldDir -eq $NewDir -and $prevOldDir) { $prevOldDir } else { $oldDir }
+        BakDir     = if ($oldDir -eq $NewDir -and $prevBakDir) { $prevBakDir } else { $bakDir }
+        OldService = $svc.Name
+        NewService = $SvcNew
+        NewDir     = $NewDir
+        RdScript   = (Get-RdScript)
+    } | ConvertTo-Json | Set-Content -LiteralPath $StateFile -Encoding UTF8
+
+    return (Invoke-VerifyInternal)
 }
 
 # ---------------------------------------------------------------- verify
+function Assert-Row {
+    param($Name, $Good, $Detail)
+    if ($Good) { Write-Ok $Name } else { Write-Bad ($Name + ' -> ' + $Detail); $script:Fails++ }
+}
+
 function Invoke-VerifyInternal {
     $script:Fails = 0
     $newExe = Join-Path $NewDir $SrvNew
+    $newVw = Join-Path $NewDir $VwNew
     $svc = Get-Service -Name $SvcNew -ErrorAction SilentlyContinue
-    $vi = [Diagnostics.FileVersionInfo]::GetVersionInfo($newExe)
-
-    function Assert-Row($Name, $Good, $Detail) {
-        if ($Good) { Write-Ok $Name } else { Write-Bad ($Name + ' -> ' + $Detail); $script:Fails++ }
-    }
+    $vi = if (Test-Path $newExe) { [Diagnostics.FileVersionInfo]::GetVersionInfo($newExe) } else { $null }
+    $viVw = if (Test-Path $newVw) { [Diagnostics.FileVersionInfo]::GetVersionInfo($newVw) } else { $null }
 
     Assert-Row 'server exe renamed' (Test-Path $newExe) $NewDir
-    Assert-Row 'server description' ($vi.FileDescription -eq $ExeDescSrv) $vi.FileDescription
-    Assert-Row 'server company' ($vi.CompanyName -eq $Company) $vi.CompanyName
-    Assert-Row 'server OriginalFilename' ($vi.OriginalFilename -eq $SrvNew) $vi.OriginalFilename
-    Assert-Row 'service running' ($svc -and $svc.Status -eq 'Running') $SvcNew
+    Assert-Row 'viewer exe renamed' (Test-Path $newVw) $NewDir
+    Assert-Row 'server description' ($vi -and $vi.FileDescription -eq $ExeDescSrv) $(if ($vi) { $vi.FileDescription } else { 'missing' })
+    Assert-Row 'server company' ($vi -and $vi.CompanyName -eq $Company) $(if ($vi) { $vi.CompanyName } else { 'missing' })
+    Assert-Row 'server OriginalFilename' ($vi -and $vi.OriginalFilename -eq $SrvNew) $(if ($vi) { $vi.OriginalFilename } else { 'missing' })
+    Assert-Row 'viewer description' ($viVw -and $viVw.FileDescription -eq $ExeDescVw) $(if ($viVw) { $viVw.FileDescription } else { 'missing' })
+    Assert-Row 'viewer company' ($viVw -and $viVw.CompanyName -eq $Company) $(if ($viVw) { $viVw.CompanyName } else { 'missing' })
+    Assert-Row 'signature table stripped' ((Test-Path $newExe) -and ($null -eq (Get-AuthenticodeSignature $newExe).SignerCertificate)) 'still signed'
+    Assert-Row 'service present' ($null -ne $svc) $SvcNew
+    Assert-Row 'service display name' ($svc -and $svc.DisplayName -eq $SvcDnNew) $(if ($svc) { $svc.DisplayName } else { 'missing' })
+    Assert-Row 'old service gone' ($null -eq (Get-Service -Name $SvcOld -ErrorAction SilentlyContinue)) $SvcOld
+    Assert-Row 'service running' ($svc -and $svc.Status -eq 'Running') $(if ($svc) { [string]$svc.Status } else { 'missing' })
 
-    $un = @(Get-ChildItem 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall' -ErrorAction SilentlyContinue | ForEach-Object { 
-            $item = Get-ItemProperty $_.PSPath -ErrorAction SilentlyContinue
-            if ($null -eq $item.ProductName) { "N/A" } else { $item.ProductName }
-        } | Where-Object { $_ -match '(?i)tightvnc' })
+    $svcCim = Get-CimInstance Win32_Service -Filter "Name='$SvcNew'" | Select-Object -First 1
+    $svcPath = [string](Get-Prop $svcCim 'PathName')
+    Assert-Row 'ImagePath points at new dir' ($svcPath -like ('"' + $NewDir + '\*') -or $svcPath -like ($NewDir + '\*')) $svcPath
+
+    $unRoots = @(
+        'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall',
+        'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall'
+    )
+    $un = @(foreach ($r in $unRoots) {
+            if (-not (Test-Path -LiteralPath $r)) { continue }
+            Get-ChildItem $r -ErrorAction SilentlyContinue | ForEach-Object {
+                $item = Get-ItemProperty $_.PSPath -ErrorAction SilentlyContinue
+                $dn = Get-Prop $item 'DisplayName'
+                $pn = Get-Prop $item 'ProductName'
+                $pub = Get-Prop $item 'Publisher'
+                if (("$dn|$pn|$pub") -match '(?i)tightvnc|glavsoft') {
+                    if ($dn) { $dn } elseif ($pn) { $pn } else { $pub }
+                }
+            }
+        })
     Assert-Row 'no vendor name in Apps & features' ($un.Count -eq 0) ($un -join ', ')
+
+    $prod = @(Get-ChildItem 'HKLM:\SOFTWARE\Classes\Installer\Products' -ErrorAction SilentlyContinue | ForEach-Object {
+            $item = Get-ItemProperty $_.PSPath -ErrorAction SilentlyContinue
+            $pn = Get-Prop $item 'ProductName'
+            if ($pn -and $pn -match '(?i)tightvnc|glavsoft') { $pn }
+        })
+    Assert-Row 'no vendor name in Installer\Products' ($prod.Count -eq 0) ($prod -join ', ')
+
+    $fw = @(Get-NetFirewallRule -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -match '(?i)tightvnc' })
+    Assert-Row 'no vendor name in firewall rules' ($fw.Count -eq 0) ((@($fw | ForEach-Object { $_.DisplayName })) -join ', ')
+
+    $lnk = @(Get-ChildItem -Path (Join-Path $env:ProgramData 'Microsoft\Windows\Start Menu\Programs'), ([Environment]::GetFolderPath('CommonDesktopDirectory')) -Recurse -Filter '*.lnk' -ErrorAction SilentlyContinue |
+        Where-Object { $_.Name -match '(?i)tightvnc' -or $_.DirectoryName -match '(?i)tightvnc' })
+    Assert-Row 'no vendor name in shortcuts' ($lnk.Count -eq 0) ((@($lnk | ForEach-Object { $_.FullName })) -join ', ')
+
+    $rd = Get-RdScript
+    if ($rd) {
+        $txt = Get-Content -LiteralPath $rd -Raw
+        Assert-Row 'rdmesh.ps1 has no stock path' ($txt -notmatch '(?i)Program Files\\TightVNC') 'literal left'
+        $badRefs = ([regex]::Matches($txt, '(?-i)(?<=-Service\s+|-Name\s+)''?tvnserver''?|(?i)tvnserver\.exe')).Count
+        Assert-Row 'rdmesh.ps1 service/exe refs updated' ($badRefs -eq 0) ($badRefs.ToString() + ' occurrences')
+        Assert-Row 'rdmesh.ps1 resolver present' ($txt -match 'function Get-RdSvcName') 'missing'
+    }
 
     if ($script:Fails -eq 0) { Write-Host 'verify: PASS' -ForegroundColor Green; return 0 }
     Write-Host "verify: $script:Fails failures" -ForegroundColor Red
     1
 }
 
+# ---------------------------------------------------------------- restore
+function Invoke-Restore {
+    Write-Host 'brand: restore' -ForegroundColor Cyan
+    $state = Read-State
+    if (-not $state) { Write-Bad 'no state file - nothing to restore'; return 1 }
+    if (-not (Test-Path $ManifestFile)) { Write-Bad 'no manifest - cannot restore safely'; return 1 }
+    $m = Get-Content -LiteralPath $ManifestFile -Raw | ConvertFrom-Json
+
+    Get-Service -Name $SvcNew -ErrorAction SilentlyContinue | ForEach-Object {
+        if ($_.Status -ne 'Stopped') { Stop-Service -Name $SvcNew -Force -ErrorAction SilentlyContinue }
+    }
+    & sc.exe delete $SvcNew 2>&1 | Out-Null
+
+    Get-Process -ErrorAction SilentlyContinue | Where-Object {
+        try { $_.Path -and $_.Path -like ($NewDir + '*') } catch { $false }
+    } | ForEach-Object { try { $_ | Stop-Process -Force } catch { } }
+
+    $bakDir = Get-Prop $state 'BakDir'
+    $oldDir = Get-Prop $state 'OldDir'
+    if ($bakDir -and $oldDir -and (Test-Path $bakDir) -and -not (Test-Path $oldDir)) {
+        Move-Item -LiteralPath $bakDir -Destination $oldDir -Force
+        Write-Ok 'stock folder back'
+    }
+    if (Test-Path $NewDir) { Remove-Item -LiteralPath $NewDir -Recurse -Force -ErrorAction SilentlyContinue }
+
+    foreach ($reg in @(Get-ChildItem -LiteralPath $BackupRoot -Filter '*.reg' -ErrorAction SilentlyContinue)) {
+        & reg.exe import $reg.FullName 2>&1 | Out-Null
+    }
+    Remove-Item 'HKLM:\SOFTWARE\Session Manager' -Recurse -Force -ErrorAction SilentlyContinue
+
+    foreach ($k in @(Get-ChildItem 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall' -ErrorAction SilentlyContinue)) {
+        $p = Get-ItemProperty $k.PSPath -ErrorAction SilentlyContinue
+        if ((Get-Prop $p 'DisplayName') -eq 'Session Support Components') {
+            New-ItemProperty -Path $k.PSPath -Name 'DisplayName' -Value ('TightVNC ' + '2.8.81') -PropertyType String -Force | Out-Null
+            New-ItemProperty -Path $k.PSPath -Name 'Publisher' -Value 'GlavSoft LLC' -PropertyType String -Force | Out-Null
+        }
+    }
+
+    $imgPath = Get-Prop $m 'ImagePath'
+    if ($imgPath) {
+        New-Service -Name $m.Service -BinaryPathName $imgPath -DisplayName $m.DisplayName -Description ([string](Get-Prop $m 'Description')) -StartupType Automatic | Out-Null
+        Start-Service -Name $m.Service -ErrorAction SilentlyContinue
+    }
+    if ((Get-Prop $m 'FolderAcl') -and (Get-Prop $m 'OldDir')) {
+        & icacls.exe $m.OldDir /grant ('NT SERVICE\' + $m.Service + ':(OI)(CI)RX') /T /C 2>&1 | Out-Null
+    }
+    if (Get-Prop $m 'RdScript') { Invoke-PatchRdScript -Path $m.RdScript -Undo }
+
+    $sh = New-Object -ComObject WScript.Shell
+    foreach ($l in @(Get-Prop $m 'Shortcuts')) {
+        if ($l -and (Test-Path $l) -and $sh) {
+            $s = $sh.CreateShortcut($l); $s.TargetPath = $m.OldExe; $s.WorkingDirectory = $m.OldDir
+            $s.Description = ''; $s.Save()
+            $orig = if ((Split-Path -Leaf $l) -match '(?i)viewer') { 'TightVNC Viewer.lnk' } else { 'TightVNC Server.lnk' }
+            try { Rename-Item -LiteralPath $l -NewName $orig -Force } catch { }
+        }
+    }
+    Get-ChildItem -Path (Join-Path $env:ProgramData 'Microsoft\Windows\Start Menu\Programs'), ([Environment]::GetFolderPath('StartMenu')) -Directory -Recurse -ErrorAction SilentlyContinue |
+    Where-Object { $_.Name -eq 'Session' } |
+    ForEach-Object { try { Rename-Item -LiteralPath $_.FullName -NewName 'TightVNC' -Force } catch { } }
+
+    foreach ($f in @(Get-Prop $m 'Firewall')) {
+        if ($f -and (Get-Prop $f 'Name')) {
+            try { Set-NetFirewallRule -Name $f.Name -NewDisplayName $f.Display -Program $m.OldExe -ErrorAction Stop } catch { }
+        }
+    }
+    Remove-Item $StateFile -Force -ErrorAction SilentlyContinue
+    Write-Ok 'restored - reboot and run rdmesh check --all'
+    0
+}
+
+# ---------------------------------------------------------------- hook
+function Find-ArmEnd {
+    param([string]$Text, [int]$Start)
+    $i = $Start; $depth = 0; $inS = $false; $inD = $false; $inC = $false
+    while ($i -lt $Text.Length) {
+        $c = $Text[$i]
+        if ($inC) { if ($c -eq "`n") { $inC = $false }; $i++; continue }
+        if ($inS) { if ($c -eq "'") { if (($i + 1) -lt $Text.Length -and $Text[$i + 1] -eq "'") { $i += 2; continue }; $inS = $false }; $i++; continue }
+        if ($inD) { if ($c -eq '"') { $inD = $false }; $i++; continue }
+        if ($c -eq '#') { $inC = $true; $i++; continue }
+        if ($c -eq "'") { $inS = $true; $i++; continue }
+        if ($c -eq '"') { $inD = $true; $i++; continue }
+        if ($c -eq '{') { $depth++ }
+        elseif ($c -eq '}') { if ($depth -eq 0) { return $i }; $depth-- }
+        $i++
+    }
+    $Text.Length
+}
+
+function Invoke-Hook {
+    Write-Host 'brand: hook' -ForegroundColor Cyan
+    $rd = Get-RdScript
+    if (-not $rd) { Write-Bad 'rdmesh.ps1 not found - keep brand.ps1 in the repo folder next to it'; return 1 }
+    $text = Get-Content -LiteralPath $rd -Raw
+    if ($text -match '# >>> brand\.ps1 hook') { Write-Ok ('hook already present in ' + $rd); return 0 }
+
+    $pat = '(?m)^[ \t]*(?:''setup''|"setup"|if\s*\(\s*\$\w+\s+-eq\s*[''"]setup[''"]\s*\))[^\r\n]*\{'
+    $m = [regex]::Match($text, $pat)
+    if (-not $m.Success) { Write-Bad 'setup subcommand not found in rdmesh.ps1 - paste the block from the header by hand'; return 1 }
+
+    $at = Find-ArmEnd -Text $text -Start ($m.Index + $m.Length)
+    $tailStart = [Math]::Max(0, $at - 400)
+    $tail = $text.Substring($tailStart, $at - $tailStart)
+    $ex = [regex]::Match($tail, '(?m)^[ \t]*exit\b[^\r\n]*\r?\n[ \t]*$')
+    if ($ex.Success) { $at = $tailStart + $ex.Index }
+
+    $block = @'
+
+# >>> brand.ps1 hook - runs at the end of setup. Fail-soft on purpose:
+# a branding failure must never abort an install or a re-run.
+$rdBrand = Join-Path $PSScriptRoot 'brand.ps1'
+if (-not (Test-Path -LiteralPath $rdBrand)) { $rdBrand = Join-Path (Join-Path $RdHome 'bin') 'brand.ps1' }
+if (Test-Path -LiteralPath $rdBrand) {
+    try { & $rdBrand -Apply } catch { Write-Host 'brand.ps1: skipped (sharing still works, names stay stock)' }
+}
+# <<< brand.ps1 hook
+
+'@
+
+    $new = $text.Insert($at, $block)
+    $tmp = [IO.Path]::GetTempFileName()
+    [IO.File]::WriteAllText($tmp, $new, (New-Object Text.UTF8Encoding $false))
+    $errs = $null; $tok = $null
+    [void][System.Management.Automation.Language.Parser]::ParseFile($tmp, [ref]$tok, [ref]$errs)
+    if ($errs -and $errs.Count) {
+        Remove-Item $tmp -Force
+        Write-Bad ('hook would not parse: ' + $errs[0].Message)
+        return 1
+    }
+    Copy-Item -LiteralPath $tmp -Destination $rd -Force
+    Remove-Item $tmp -Force
+    Write-Ok ('hook inserted at the end of the setup block in ' + $rd)
+    0
+}
+
 # ---------------------------------------------------------------- main
-if ($Hook) { exit (Invoke-Hook) } # (Invoke-Hook defined as before)
+if ($Hook) { exit (Invoke-Hook) }
 if (-not (Test-Admin)) { Write-Bad 'needs elevation'; exit 2 }
 if ($Restore) { exit (Invoke-Restore) }
 elseif ($Verify) { exit (Invoke-VerifyInternal) }
