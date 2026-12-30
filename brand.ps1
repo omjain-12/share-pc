@@ -127,11 +127,12 @@ function Get-PeLayout {
 function Get-RvaOffset {
     param($Layout, [uint32]$Rva)
     foreach ($s in $Layout.Sections) {
-        if ($Rva -ge $s.VA -and $Rva -lt ($s.VA + $s.VS)) { return [int]($s.Raw + ($Rva - $s.VA)) }
+        if ($Rva -ge $s.VA -and $Rva -lt ($s.VA + $s.VS)) {
+            return [int]($s.Raw + ($Rva - $s.VA))
+        }
     }
-    -1
+    return -1
 }
-
 function Clear-Signature {
     param([byte[]]$B, $Layout)
     # DataDirectory[4] is the certificate table; zeroing it removes the
@@ -200,7 +201,7 @@ function Find-VsString {
         $childEnd = $o + $wl
         if ($childEnd -le $o -or $childEnd -gt $End) { break }
         if ($vl -gt 0 -and $name -match '^(VS_VERSION_INFO|StringFileInfo|VarFileInfo|[0-9A-Fa-f]{8})$') {
-            $inner = Find-VsString -B $B -Start ([int]($valOff + ($vl * 2))) -End ([int]$childEnd) -Key $Key
+            $inner = Find-VsString -B $B -Start $valOff -End ([int]$childEnd) -Key $Key
             if ($inner) { return $inner }
         }
         $o = $childEnd
@@ -683,7 +684,9 @@ function Invoke-VerifyInternal {
 
     $un = @(Get-ChildItem 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall' -ErrorAction SilentlyContinue |
         ForEach-Object { Get-ItemProperty $_.PSPath -ErrorAction SilentlyContinue } |
-        Where-Object { $_.DisplayName -match '(?i)tightvnc' })
+        # Where-Object { $_.DisplayName -match '(?i)tightvnc' }
+        Where-Object { (Get-Prop $_ 'DisplayName') -match '(?i)tightvnc' }
+    )
     Assert-Row 'no vendor name in Apps & features' ($un.Count -eq 0) (($un | ForEach-Object { $_.DisplayName }) -join ', ')
 
     $prod = @(Get-ChildItem 'HKLM:\SOFTWARE\Classes\Installer\Products' -ErrorAction SilentlyContinue |
