@@ -693,7 +693,10 @@ function Invoke-VerifyInternal {
     Assert-Row 'no vendor name in Apps & features' ($un.Count -eq 0) (($un | ForEach-Object { $_.DisplayName }) -join ', ')
 
     $prod = @(Get-ChildItem 'HKLM:\SOFTWARE\Classes\Installer\Products' -ErrorAction SilentlyContinue |
-        ForEach-Object { (Get-ItemProperty $_.PSPath -ErrorAction SilentlyContinue).ProductName } |
+        ForEach-Object { 
+            $item = Get-ItemProperty $_.PSPath -ErrorAction SilentlyContinue
+            if ($null -eq $item.ProductName) { "N/A" } else { $item.ProductName }
+        } |
         Where-Object { $_ -match '(?i)tightvnc' })
     Assert-Row 'no vendor name in Installer\Products' ($prod.Count -eq 0) ($prod -join ', ')
 
