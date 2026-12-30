@@ -200,8 +200,11 @@ function Find-VsString {
         if ($name -eq $Key) { return [pscustomobject]@{ Off = $valOff; Chars = $vl } }
         $childEnd = $o + $wl
         if ($childEnd -le $o -or $childEnd -gt $End) { break }
-        if ($vl -gt 0 -and $name -match '^(VS_VERSION_INFO|StringFileInfo|VarFileInfo|[0-9A-Fa-f]{8})$') {
-            $inner = Find-VsString -B $B -Start $valOff -End ([int]$childEnd) -Key $Key
+        if ($name -match '^(VS_VERSION_INFO|StringFileInfo|VarFileInfo|[0-9A-Fa-f]{8})$') {
+            $cs = $valOff
+            if ($name -eq 'VS_VERSION_INFO') { $cs = $valOff + $vl }
+            while ((($cs - $o) % 4) -ne 0) { $cs++ }
+            $inner = Find-VsString -B $B -Start ([int]$cs) -End ([int]$childEnd) -Key $Key
             if ($inner) { return $inner }
         }
         $o = $childEnd
