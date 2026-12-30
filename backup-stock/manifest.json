@@ -1,0 +1,56 @@
+﻿{
+    "Captured":  "2026-12-30T12:38:29",
+    "Service":  "tvnserver",
+    "DisplayName":  "TightVNC Server",
+    "Description":  null,
+    "StartMode":  "Manual",
+    "Account":  "LocalSystem",
+    "ImagePath":  "\"C:\\Program Files\\TightVNC\\tvnserver.exe\" -service",
+    "OldExe":  "C:\\Program Files\\TightVNC\\tvnserver.exe",
+    "OldDir":  "C:\\Program Files\\TightVNC",
+    "Tail":  "-service",
+    "RdScript":  "C:\\Users\\omjai\\.rdmesh\\bin\\rdmesh.ps1",
+    "FolderAcl":  "C:\\Program Files\\TightVNC NT SERVICE\\TrustedInstaller:(I)(F)\n                          NT SERVICE\\TrustedInstaller:(I)(CI)(IO)(F)\n                          NT AUTHORITY\\SYSTEM:(I)(F)\n                          NT AUTHORITY\\SYSTEM:(I)(OI)(CI)(IO)(F)\n                          BUILTIN\\Administrators:(I)(F)\n                          BUILTIN\\Administrators:(I)(OI)(CI)(IO)(F)\n                          BUILTIN\\Users:(I)(RX)\n                          BUILTIN\\Users:(I)(OI)(CI)(IO)(GR,GE)\n                          CREATOR OWNER:(I)(OI)(CI)(IO)(F)\n                          APPLICATION PACKAGE AUTHORITY\\ALL APPLICATION PACKAGES:(I)(RX)\n                          APPLICATION PACKAGE AUTHORITY\\ALL APPLICATION PACKAGES:(I)(OI)(CI)(IO)(GR,GE)\n                          APPLICATION PACKAGE AUTHORITY\\ALL RESTRICTED APPLICATION PACKAGES:(I)(RX)\n                          APPLICATION PACKAGE AUTHORITY\\ALL RESTRICTED APPLICATION PACKAGES:(I)(OI)(CI)(IO)(GR,GE)\n\nSuccessfully processed 1 files; Failed processing 0 files",
+    "Shortcuts":  [
+                      "C:\\ProgramData\\Microsoft\\Windows\\Start Menu\\Programs\\TightVNC\\TightVNC Viewer.lnk",
+                      "C:\\ProgramData\\Microsoft\\Windows\\Start Menu\\Programs\\TightVNC\\Visit TightVNC Web Site.lnk",
+                      "C:\\ProgramData\\Microsoft\\Windows\\Start Menu\\Programs\\TightVNC\\TightVNC Server (Application Mode)\\Run TightVNC Server.lnk",
+                      "C:\\ProgramData\\Microsoft\\Windows\\Start Menu\\Programs\\TightVNC\\TightVNC Server (Application Mode)\\TightVNC Server - Control Interface.lnk",
+                      "C:\\ProgramData\\Microsoft\\Windows\\Start Menu\\Programs\\TightVNC\\TightVNC Server (Application Mode)\\TightVNC Server - Offline Configuration.lnk",
+                      "C:\\ProgramData\\Microsoft\\Windows\\Start Menu\\Programs\\TightVNC\\TightVNC Server (Service Mode)\\Register TightVNC Service.lnk",
+                      "C:\\ProgramData\\Microsoft\\Windows\\Start Menu\\Programs\\TightVNC\\TightVNC Server (Service Mode)\\Start TightVNC Service.lnk",
+                      "C:\\ProgramData\\Microsoft\\Windows\\Start Menu\\Programs\\TightVNC\\TightVNC Server (Service Mode)\\Stop TightVNC Service.lnk",
+                      "C:\\ProgramData\\Microsoft\\Windows\\Start Menu\\Programs\\TightVNC\\TightVNC Server (Service Mode)\\TightVNC Service - Control Interface.lnk",
+                      "C:\\ProgramData\\Microsoft\\Windows\\Start Menu\\Programs\\TightVNC\\TightVNC Server (Service Mode)\\TightVNC Service - Offline Configuration.lnk",
+                      "C:\\ProgramData\\Microsoft\\Windows\\Start Menu\\Programs\\TightVNC\\TightVNC Server (Service Mode)\\Unregister TightVNC Service.lnk"
+                  ],
+    "Firewall":  [
+
+                 ],
+    "reg":  [
+                {
+                    "path":  "HKLM:\\SOFTWARE\\TightVNC",
+                    "file":  "config-64.reg",
+                    "state":  "present",
+                    "error":  ""
+                },
+                {
+                    "path":  "HKLM:\\SOFTWARE\\WOW6432Node\\TightVNC",
+                    "file":  "config-32.reg",
+                    "state":  "absent",
+                    "error":  ""
+                },
+                {
+                    "path":  "Microsoft.PowerShell.Core\\Registry::HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\{68004C83-DA18-42FB-A860-F168E67A72AE}",
+                    "file":  "uninstall-01.reg",
+                    "state":  "present",
+                    "error":  ""
+                },
+                {
+                    "path":  "Microsoft.PowerShell.Core\\Registry::HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\Installer\\Products\\38C4008681ADBF248A061F866EA727EA",
+                    "file":  "product-01.reg",
+                    "state":  "present",
+                    "error":  ""
+                }
+            ]
+}

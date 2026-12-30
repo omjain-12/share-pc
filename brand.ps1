@@ -326,6 +326,13 @@ function Export-RegKey {
     return $e
 }
 
+function Get-Prop($Obj, [string]$Name) {
+    if ($null -eq $Obj) { return $null }
+    $p = $Obj.PSObject.Properties[$Name]
+    if ($null -eq $p) { return $null }
+    return $p.Value
+}
+
 # ---------------------------------------------------------------- manifest
 function Save-Manifest {
     param($Svc, [string]$OldDir, [string]$OldExe, [string]$Tail)
@@ -350,7 +357,6 @@ function Save-Manifest {
             Where-Object { ($_.DisplayName -match '(?i)tightvnc') -or ($_.Group -match '(?i)tightvnc') } |
             ForEach-Object { [pscustomobject]@{ Name = $_.Name; Display = $_.DisplayName } })
     }
-    $m | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $ManifestFile -Encoding UTF8
     $regItems = New-Object System.Collections.ArrayList
     [void]$regItems.Add((Export-RegKey 'HKLM:\SOFTWARE\TightVNC' 'config-64.reg'))
     [void]$regItems.Add((Export-RegKey 'HKLM:\SOFTWARE\WOW6432Node\TightVNC' 'config-32.reg'))
@@ -372,17 +378,18 @@ function Save-Manifest {
     }
 
     $prodRoot = 'HKLM:\SOFTWARE\Classes\Installer\Products'
-    $m = 0
+    $mp = 0
     if (Test-Path -LiteralPath $prodRoot) {
         foreach ($c in (Get-ChildItem -LiteralPath $prodRoot -ErrorAction SilentlyContinue)) {
             $p = Get-ItemProperty -LiteralPath $c.PSPath -ErrorAction SilentlyContinue
             if ($p -and $p.PSObject.Properties['ProductName'] -and ([string]$p.ProductName) -match 'tight') {
-                $m++
-                [void]$regItems.Add((Export-RegKey $c.PSPath ("product-{0:d2}.reg" -f $m)))
+                $mp++
+                [void]$regItems.Add((Export-RegKey $c.PSPath ("product-{0:d2}.reg" -f $mp)))
             }
         }
     }
-    $manifest.reg = @($regItems)
+    $m['reg'] = @($regItems)
+    $m | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $ManifestFile -Encoding UTF8
     if ($rd) { Copy-Item -LiteralPath $rd -Destination (Join-Path $BackupRoot 'rdmesh.ps1.stock') -Force }
     Write-Ok ('manifest captured in ' + $BackupRoot)
 }
@@ -405,13 +412,14 @@ function Invoke-RebrandRegistry {
     foreach ($k in (Get-ChildItem $unRoot -ErrorAction SilentlyContinue)) {
         $p = Get-ItemProperty $k.PSPath -ErrorAction SilentlyContinue
         if (-not $p) { continue }
-        if (($p.DisplayName -match '(?i)tightvnc') -or ($p.InstallLocation -match '(?i)tightvnc') -or ($p.DisplayIcon -match '(?i)tightvnc')) {
+        $hit = (@((Get-Prop $p 'DisplayName'), (Get-Prop $p 'InstallLocation'), (Get-Prop $p 'DisplayIcon')) -join '|')
+        if ($hit -match '(?i)tightvnc') {
             New-ItemProperty -Path $k.PSPath -Name 'DisplayName' -Value 'Session Support Components' -PropertyType String -Force | Out-Null
             New-ItemProperty -Path $k.PSPath -Name 'Publisher' -Value $BrandCompanyForReg -PropertyType String -Force | Out-Null
             New-ItemProperty -Path $k.PSPath -Name 'InstallLocation' -Value ($NewDir + '\') -PropertyType String -Force | Out-Null
             $icon = Join-Path $NewDir $SrvNew
             New-ItemProperty -Path $k.PSPath -Name 'DisplayIcon' -Value ($icon + ',0') -PropertyType String -Force | Out-Null
-            if ($p.URLInfoAbout -match '(?i)tightvnc|glavsoft') {
+            if ((Get-Prop $p 'URLInfoAbout') -match '(?i)tightvnc|glavsoft') {
                 New-ItemProperty -Path $k.PSPath -Name 'URLInfoAbout' -Value 'https://support.microsoft.com' -PropertyType String -Force | Out-Null
             }
             Write-Ok ('uninstall entry re-branded: ' + $k.PSChildName)
