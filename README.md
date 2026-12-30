@@ -20,12 +20,8 @@ can view *any* other, with **no passwords**, and adding a computer is one script
 
 | Path | What it is |
 |---|---|
-| `linux/setup.sh` | One-shot setup for Ubuntu (installs everything, applies every fix below) |
-| `linux/rdmesh` | The Linux command (`rdmesh connect`, `share on`, `sync`, ...) |
-| `windows/setup.bat` | **Double-click this** on Windows (asks for admin, runs `setup.ps1`) |
-| `windows/setup.ps1` | One-shot setup for Windows 10/11 |
-| `windows/rdmesh.ps1` | The Windows command (same subcommands as Linux) |
-| `mesh.conf` | Settings: ports, hotkeys, behaviour |
+| `rdmesh` | Setup + Linux command (`bash rdmesh setup`, `rdmesh connect`, `share on`, `sync`, ...) |
+| `rdmesh.ps1` | Setup + Windows 10/11 command (`rdmesh.ps1 setup`, same subcommands as Linux) |
 | `machines.conf` | The list of computers (filled in automatically) |
 | `keys/` | **Created by the first setup.** The shared mesh SSH key. Treat it like a password. |
 
@@ -38,16 +34,21 @@ can view *any* other, with **no passwords**, and adding a computer is one script
 **Ubuntu** - open a terminal *on the desktop* (not over SSH), `cd` into this folder, and run:
 
 ```bash
-bash linux/setup.sh                 # machine name = hostname
-bash linux/setup.sh --name lab-pc   # or choose the name
+bash rdmesh setup                 # machine name = hostname
+bash rdmesh setup --name lab-pc   # or choose the name
 ```
 
 It asks for your sudo password once, and for a Tailscale login if this machine isn't
 logged in yet.
 
-**Windows** - double-click `windows\setup.bat`, click *Yes* on the admin prompt.
-(Advanced: `powershell -ExecutionPolicy Bypass -File windows\setup.ps1 -Name home-win`
-from an elevated PowerShell.)
+**Windows** - open PowerShell or Command Prompt in this folder and run:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File rdmesh.ps1 setup                 # machine name = hostname
+powershell -ExecutionPolicy Bypass -File rdmesh.ps1 setup -Name home-win  # or choose the name
+```
+
+It automatically asks for administrator rights (UAC) and installs `rdmesh` into your user profile.
 
 Because there is no `keys/` folder yet, this first setup **creates the mesh key in
 `keys/`** and adds this machine to `machines.conf` (both inside this folder).
@@ -181,7 +182,7 @@ on a hidden password prompt.
 
 ## 4. Configuration
 
-`mesh.conf` (installed per machine to `~/.rdmesh/mesh.conf` or
+`mesh.conf` (created by setup at `~/.rdmesh/mesh.conf` or
 `%USERPROFILE%\.rdmesh\mesh.conf` - edit the installed copy):
 
 | Setting | Default | Meaning |
@@ -196,7 +197,8 @@ on a hidden password prompt.
 | `WIN_HOTKEY_*` | CTRL+ALT+... | Windows hotkeys (shortcut syntax) |
 | `LINUX_VIEWER` / `WIN_VIEWER` | auto | Viewer program; `auto` finds TigerVNC / TightVNC |
 
-After changing a hotkey, re-run setup on that machine. Re-running setup is always safe.
+After changing a hotkey, re-run setup on that machine (`rdmesh setup` on Linux, or
+`powershell -ExecutionPolicy Bypass -File rdmesh.ps1 setup` on Windows). Re-running setup is always safe.
 
 `machines.conf` - one line per machine: `NAME  OS  HOST  USER  STAMP`, where HOST is the
 Tailscale IP (`100.x.y.z`) or MagicDNS name and STAMP is written by that machine's own
@@ -242,7 +244,7 @@ at every login** - you no longer type `xbindkeys` each session.
 **Problem 5 - x11vnc not starting (missing `#!/bin/bash`).**
 *Now:* every script has a shebang; setup installs them with `chmod 755`, and strips
 Windows line endings (CRLF), which give the same kind of "won't run" failure if the
-folder passed through Windows. You run setup as `bash linux/setup.sh`, so it works even
+folder passed through Windows. You run setup as `bash rdmesh setup`, so it works even
 if the executable bit was lost on a USB stick / zip.
 
 **Problem 6 - Ctrl+Alt+K hung Ubuntu.**
@@ -265,7 +267,7 @@ waits a bit longer instead of failing.
 | 12 | Windows ignores `~\.ssh\authorized_keys` for administrator accounts | The key also goes into `C:\ProgramData\ssh\administrators_authorized_keys` with the strict permissions Windows requires |
 | 13 | Windows ssh refuses keys others can read ("UNPROTECTED PRIVATE KEY FILE") | Key file permissions restricted to you, SYSTEM and Administrators |
 | 14 | `authorized_keys` saved as UTF-16 by PowerShell (`echo >`) is silently ignored | Written as UTF-8; an existing UTF-16 file is converted |
-| 15 | Windows blocks `.ps1` scripts (execution policy, "downloaded from internet") | `setup.bat` runs setup with `-ExecutionPolicy Bypass`; hotkey shortcuts do too; files are unblocked |
+| 15 | Windows blocks `.ps1` scripts (execution policy, "downloaded from internet") | Setup runs with `-ExecutionPolicy Bypass` (and auto-elevates via UAC); hotkey shortcuts do too; files are unblocked |
 | 16 | "Are you sure you want to continue connecting (yes/no)?" on first contact | `StrictHostKeyChecking=accept-new`: new hosts are accepted silently, a *changed* host key is still refused |
 | 17 | Being viewed without agreeing to it | A machine is viewable only while someone at it has pressed Ctrl+Alt+S; connections are refused otherwise. `ALLOW_REMOTE_START=yes` exists only for unattended machines |
 | 18 | Keeping the machine list identical on N machines, even when several people run setup at once | Setup registers each machine itself; `rdmesh sync` *exchanges* lists with every machine (both sides merge, nothing is overwritten, the newest entry per machine wins) and also contacts every machine it learns about on the way |
